@@ -124,7 +124,7 @@ class GLUEResult:
 # 1.  QUADRATIC PROGRAMME — the inner optimisation in the capacity formula
 # ============================================================================
 
-def _solve_qp(X: np.ndarray, y: np.ndarray, t: np.ndarray
+def _solve_qp(X_list: List[np.ndarray], y: np.ndarray, t: np.ndarray
               ) -> Tuple[Optional[float], Optional[np.ndarray]]:
     """
     Solve the constrained QP that appears inside the capacity formula.
@@ -144,10 +144,9 @@ def _solve_qp(X: np.ndarray, y: np.ndarray, t: np.ndarray
 
     Parameters
     ----------
-    X  : (P*M, N)  data matrix, rows ordered [M points for manifold 0,
-                   M points for manifold 1, …]
-    y  : (P,)      dichotomy labels in {-1, +1}
-    t  : (N,)      random Gaussian direction
+    X_list : list of P arrays, each (N, M_p) — the manifold point clouds
+    y      : (P,)  dichotomy labels in {-1, +1}
+    t      : (N,)  random Gaussian direction
 
     Returns
     -------
@@ -155,11 +154,9 @@ def _solve_qp(X: np.ndarray, y: np.ndarray, t: np.ndarray
     duals   : (P*M,)  dual variables lambda^*_{mu,i}  (>= 0)
               Returns (None, None) if the QP is infeasible or fails.
     """
-    P_times_M, N = X.shape
-
     # Build constraint matrix G: each row is  y^mu * x^mu_i
-    # Constraint:  G @ v <= 0
-    G = X * y.repeat(P_times_M // len(y))[:, None]  # will be rebuilt below
+    G = _build_G(X_list, y)      # (P*M, N)
+    N = G.shape[1]
 
     v = cp.Variable(N)
     obj = cp.Minimize(0.5 * cp.sum_squares(v - t))
@@ -339,6 +336,7 @@ def compute_glue(
     n_t: int = 200,
     seed: int = 42,
     dichotomy_scheme: str = "one_vs_rest",
+    dichotomy_labels: Optional[List[int]] = None,
     remove_global_mean: bool = True,
     n_pcs: Optional[int] = None,
     verbose: bool = False,
@@ -439,12 +437,13 @@ def compute_glue(
 
     for k in range(n_t):
         t_k = rng.standard_normal(N)
-        y_k = _sample_dichotomy(P, dichotomy_scheme, rng)
+        if dichotomy_labels is None:
+            y_k = _sample_dichotomy(P, dichotomy_scheme, rng)
+        else:
+            # print(f"Using provided dichotomy labels: {dichotomy_labels}")
+            y_k = dichotomy_labels
 
-        # Build G matrix: rows are y^mu * x^mu_i  (Algorithm 1 notation)
-        G = _build_G(X, y_k)        # (total_M, N)
-
-        obj_val, duals = _solve_qp(G, y_k, t_k)
+        obj_val, duals = _solve_qp(X, y_k, t_k)
         if obj_val is None:
             continue
 
